@@ -1,0 +1,15 @@
+{
+  "name": "gta-npc-ai-dialogue",
+  "version": "1.0.0",
+  "description": "External Gemini AI dialogue endpoint for GTA-style Roblox NPCs",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  }
+}
