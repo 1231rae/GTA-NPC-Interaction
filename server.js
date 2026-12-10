@@ -16,13 +16,14 @@ const PORT = process.env.PORT || 3000;
 // The main AI script chooses which Gemini model to use.
 // Priority: 1) GEMINI_MODEL env var  2) model sent from Roblox  3) default below
 
-const DEFAULT_GEMINI_MODEL = "gemini-2.0-flash";
+const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash-lite";
 
 const GEMINI_MODELS = [
   "gemini-2.0-flash",      // fast + cheap (recommended)
   "gemini-2.0-flash-lite", // fastest + cheapest
   "gemini-1.5-flash",      // older stable flash model
   "gemini-1.5-pro",       // highest quality, slower
+  "gemini-2.5-flash-lite"  // idk about this one
 ];
 
 function pickModel(requested) {
