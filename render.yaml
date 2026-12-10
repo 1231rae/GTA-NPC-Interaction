@@ -1,12 +1,14 @@
 services:
   - type: web
-    name: gta-npc-ai-dialogue
-    env: node
-    buildCommand: npm install
-    startCommand: node server.js
+    name: new-blox-npc-dialogue
+    runtime: node
+    plan: free
+    buildCommand: npm install --omit=dev
+    startCommand: npm start
     healthCheckPath: /health
     envVars:
-      - key: GEMINI_KEY
+      - key: GEMINI_API_KEY
         sync: false
-      - key: GEMINI_MODEL
+      - key: NPC_ENDPOINT_TOKEN
         sync: false
+
