@@ -6,7 +6,7 @@ app.disable("x-powered-by");
 app.use(express.json({ limit: "16kb", strict: true }));
 
 const PORT = Number(process.env.PORT) || 3000;
-const DEFAULT_MODEL = "gemini-2.5-flash-lite";
+const DEFAULT_MODEL = "gemini-3.1-flash-lite";
 
 function requireEndpointToken(req, res, next) {
   const expected = process.env.NPC_ENDPOINT_TOKEN || "";
