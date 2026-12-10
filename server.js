@@ -1,178 +1,138 @@
-// ============================================================
-// GTA NPC AI Dialogue Server - GEMINI EDITION
-// Deploy to GitHub, then create a Web Service on Render.com.
-// Set these Environment Variables in the Render dashboard:
-//   GEMINI_KEY   = your Gemini API key
-//   GEMINI_MODEL = (optional) override model choice
-// ============================================================
-
+const crypto = require("node:crypto");
 const express = require("express");
+
 const app = express();
-app.use(express.json());
+app.disable("x-powered-by");
+app.use(express.json({ limit: "16kb", strict: true }));
 
-const PORT = process.env.PORT || 3000;
+const PORT = Number(process.env.PORT) || 3000;
+const DEFAULT_MODEL = "gemini-2.5-flash-lite";
 
-// ======================= MODEL SELECTION =======================
-// The main AI script chooses which Gemini model to use.
-// Priority: 1) GEMINI_MODEL env var  2) model sent from Roblox  3) default below
-
-const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash-lite";
-
-const GEMINI_MODELS = [
-  "gemini-2.0-flash",      // fast + cheap (recommended)
-  "gemini-2.0-flash-lite", // fastest + cheapest
-  "gemini-1.5-flash",      // older stable flash model
-  "gemini-1.5-pro",       // highest quality, slower
-  "gemini-2.5-flash-lite"  // idk about this one
-];
-
-function pickModel(requested) {
-  const env = process.env.GEMINI_MODEL;
-  if (env && GEMINI_MODELS.includes(env)) return env;
-  if (requested && GEMINI_MODELS.includes(requested)) return requested;
-  return DEFAULT_GEMINI_MODEL;
-}
-
-const GEMINI_KEY = process.env.GEMINI_KEY || process.env.GEMINI_API_KEY || "";
-
-// ======================= GEMINI CALL =======================
-async function askGemini(ctx, model) {
-  if (!GEMINI_KEY) return null;
-
-  const prompt =
-    "You are " + ctx.npcName + ", an NPC in a GTA-style Roblox game called New Blox. " +
-    "Role: " + ctx.role + ". Island: " + (ctx.island || "the city") + ". " +
-    "Current state: " + ctx.state + ". Time of day: " + ctx.timeOfDay + ". " +
-    "A player named " + ctx.playerName + " just walked up and talked to you. " +
-    "Reply with ONE short in-character sentence (under 20 words). No quotes, no narration.";
-
-  try {
-    const res = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/" +
-        model + ":generateContent?key=" + GEMINI_KEY,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.9, maxOutputTokens: 100 },
-        }),
-      }
-    );
-
-    const data = await res.json();
-    const reply = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-    return reply || null;
-  } catch (err) {
-    console.error("Gemini error:", err.message);
-    return null;
+function requireEndpointToken(req, res, next) {
+  const expected = process.env.NPC_ENDPOINT_TOKEN || "";
+  const provided = req.get("x-npc-endpoint-token") || "";
+  if (!expected || !provided) {
+    return res.status(503).json({ error: "NPC endpoint token is not configured." });
   }
+
+  const expectedBytes = Buffer.from(expected);
+  const providedBytes = Buffer.from(provided);
+  if (
+    expectedBytes.length !== providedBytes.length ||
+    !crypto.timingSafeEqual(expectedBytes, providedBytes)
+  ) {
+    return res.status(401).json({ error: "Unauthorized." });
+  }
+  return next();
 }
 
-// ============ Built-in template generator (free fallback, no key needed) ============
-const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+function text(value, maxLength, fallback = "") {
+  return typeof value === "string" ? value.slice(0, maxLength) : fallback;
+}
 
-const TEMPLATES = {
-  Gang: {
-    Day: [
-      "You lost, {player}? This is our turf.",
-      "Heh. Nice wallet you got there, {player}.",
-      "Keep walking, {player}, unless you want trouble.",
-      "We run these streets, {player}. Remember that.",
-    ],
-    Night: [
-      "Real brave coming here at night, {player}.",
-      "Wrong neighborhood after dark, {player}.",
-      "You got 5 seconds to leave, {player}.",
-    ],
-  },
-  Cop: [
-    "Everything alright, {player}? Keep it clean out there.",
-    "Report any gang activity, {player}. We're watching.",
-    "No loitering near the bank, {player}.",
-    "Stay safe out there, {player}. Streets get rough at night.",
-  ],
-  Citizen: {
-    Day: [
-      "Hey {player}! Lovely day in {island}, huh?",
-      "Morning {player}! Off to my shift soon.",
-      "You new here, {player}? Welcome to {island}.",
-      "Try the diner downtown, {player}. Best coffee around.",
-    ],
-    Work: [
-      "Sorry {player}, I'm on the clock right now.",
-      "Can't chat, {player} - boss is watching.",
-      "You need something, {player}? We're open all day.",
-    ],
-    Night: [
-      "It's late, {player}... I should head home.",
-      "Careful out there at night, {player}.",
-      "Long day, {player}. I'm beat.",
-    ],
-  },
-};
+function chooseModel(requested) {
+  const model = (process.env.GEMINI_MODEL || requested || DEFAULT_MODEL).trim();
+  if (!/^gemini-[A-Za-z0-9._-]{1,100}$/.test(model)) {
+    throw new Error("Invalid Gemini model name.");
+  }
+  return model;
+}
 
-function templateReply(ctx) {
-  const { role, state, timeOfDay, playerName, island } = ctx;
-  let lines;
-
-  if (role === "Gang") {
-    lines = TEMPLATES.Gang[timeOfDay] || TEMPLATES.Gang.Day;
-  } else if (role === "Cop") {
-    lines = TEMPLATES.Cop;
+function makePrompt(ctx) {
+  let task;
+  if (ctx.mode === "protest") {
+    task = "Write a peaceful protest poster slogan about any topic you choose. Use eight words or fewer. Return only the slogan.";
+  } else if (ctx.mode === "sabotage") {
+    task = "Decide whether your gang wants to destroy this government build. Reply with exactly DESTROY or LEAVE.";
   } else {
-    if (state === "Work") lines = TEMPLATES.Citizen.Work;
-    else lines = TEMPLATES.Citizen[timeOfDay] || TEMPLATES.Citizen.Day;
+    task = "Reply to the player's message in one short in-character sentence under 20 words. Follow your character's role and the situation.";
   }
 
-  return pick(lines)
-    .replaceAll("{player}", playerName || "friend")
-    .replaceAll("{island}", island || "this city");
+  return [
+    `You are ${ctx.npcName}, a ${ctx.role} NPC in the Roblox city of New Blox.`,
+    `You are currently in ${ctx.island || "the city"}; your state is ${ctx.state}; the time is ${ctx.timeOfDay}.`,
+    `The player is ${ctx.playerName || "a visitor"}${ctx.playerTitle ? ` (${ctx.playerTitle})` : ""}, with role ${ctx.playerRole || "Visitor"}.`,
+    `Situation: ${ctx.situation || "normal conversation"}`,
+    `Player message: ${ctx.playerMessage || "Hello"}`,
+    "Address the President or Mayor by their title when appropriate. Uranium Village residents may criticize city expansion and modern builds. Protests stay peaceful and may criticize any topic.",
+    task,
+    "Do not include quotes, narration, or stage directions.",
+  ].join("\n");
 }
 
-// ============ Endpoints ============
+app.get("/health", (_req, res) => res.json({ status: "ok" }));
+app.get("/", (_req, res) => res.json({ status: "ok", info: "POST /dialogue" }));
 
-// Main endpoint the Roblox game calls
-app.post("/dialogue", async (req, res) => {
+app.post("/dialogue", requireEndpointToken, async (req, res) => {
+  const apiKey = process.env.GEMINI_API_KEY || process.env.GEMINI_KEY || "";
+  if (!apiKey) {
+    return res.status(503).json({ error: "GEMINI_API_KEY is not configured." });
+  }
+
+  let model;
+  try {
+    model = chooseModel(text(req.body.model, 120));
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+
   const ctx = {
-    npcName: req.body.npcName || "Citizen",
-    role: req.body.role || "Citizen",
-    state: req.body.state || "Idle",
-    timeOfDay: req.body.timeOfDay || "Day",
-    island: req.body.island || "",
-    playerName: req.body.playerName || "friend",
+    npcName: text(req.body.npcName, 80, "Citizen"),
+    role: text(req.body.role, 40, "Citizen"),
+    state: text(req.body.state, 80, "Idle"),
+    timeOfDay: text(req.body.timeOfDay, 40, "Day"),
+    island: text(req.body.island, 80, "the city"),
+    playerName: text(req.body.playerName, 80, "a visitor"),
+    playerTitle: text(req.body.playerTitle, 100),
+    playerRole: text(req.body.playerRole, 60, "Visitor"),
+    playerMessage: text(req.body.playerMessage, 1000, "Hello"),
+    situation: text(req.body.situation, 1000, "normal conversation"),
+    mode: text(req.body.mode, 20, "dialogue"),
   };
 
-  const model = pickModel(req.body.model);
-  const aiReply = await askGemini(ctx, model);
-  const reply = aiReply || templateReply(ctx);
-
-  res.json({
-    reply: reply,
-    model: aiReply ? model : "builtin-templates",
-  });
-});
-
-// Lists available Gemini models and which one is currently selected
-app.get("/models", async (req, res) => {
-  const current = process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
-  if (!GEMINI_KEY) {
-    return res.json({ current: current, models: GEMINI_MODELS, note: "GEMINI_KEY not set" });
-  }
   try {
-    const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?key=" + GEMINI_KEY);
-    const d = await r.json();
-    const names = (d.models || [])
-      .map((m) => m.name.replace("models/", ""))
-      .filter((n) => n.startsWith("gemini"));
-    return res.json({ current: current, models: names });
-  } catch (e) {
-    return res.json({ current: current, models: GEMINI_MODELS, error: e.message });
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: makePrompt(ctx) }] }],
+          generationConfig: { temperature: 0.8, maxOutputTokens: 100 },
+        }),
+        signal: AbortSignal.timeout(20000),
+      },
+    );
+
+    const data = await response.json();
+    if (!response.ok) {
+      console.error(`Gemini request failed with HTTP ${response.status}.`);
+      return res.status(502).json({ error: "Gemini did not return a reply." });
+    }
+
+    const reply = data.candidates?.[0]?.content?.parts?.map((part) => part.text || "").join("").trim();
+    if (!reply) {
+      return res.status(502).json({ error: "Gemini returned an empty reply." });
+    }
+    return res.json({ reply, model });
+  } catch (error) {
+    console.error("Gemini request failed:", error.message);
+    return res.status(502).json({ error: "Gemini is temporarily unavailable." });
   }
 });
 
-// Health check for Render
-app.get("/health", (req, res) => res.json({ status: "ok" }));
-app.get("/", (req, res) => res.json({ status: "ok", info: "POST /dialogue, GET /models" }));
+app.use((error, _req, res, _next) => {
+  if (error instanceof SyntaxError || error.type === "entity.too.large") {
+    return res.status(400).json({ error: "Invalid or oversized JSON request." });
+  }
+  console.error("Request failed:", error.message);
+  return res.status(500).json({ error: "Request failed." });
+});
 
-app.listen(PORT, () => console.log("NPC Gemini AI dialogue server running on port " + PORT));
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`NPC dialogue service listening on port ${PORT}.`);
+});
+
