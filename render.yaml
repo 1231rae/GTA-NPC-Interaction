@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: gta-npc-interaction
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /models
+    envVars:
+      - key: GEMINI_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        sync: false
+      - key: NODE_VERSION
+        value: 18.2.0
